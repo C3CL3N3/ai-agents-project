@@ -71,12 +71,36 @@ def _get_planner():
     return _planner
 
 
+# The token use of the last planner call, (input, output), so the pipeline
+# can put it on the trace and the cost estimate is not missing a model call.
+# (None, None) when the call failed or the library did not report usage.
+LAST_PLAN_USAGE: tuple[int | None, int | None] = (None, None)
+
+
+def _usage(result) -> tuple[int | None, int | None]:
+    try:
+        u = result.usage          # a property in pydantic-ai 2.57
+        if callable(u):           # a method in older releases
+            u = u()
+    except Exception:                                     # noqa: BLE001
+        return None, None
+    tin = getattr(u, "input_tokens", None) or getattr(u, "request_tokens",
+                                                      None)
+    tout = getattr(u, "output_tokens", None) or getattr(u, "response_tokens",
+                                                        None)
+    return tin, tout
+
+
 def make_plan(question: str) -> Plan:
     """One planner call. A failed call returns an empty plan, which the
     validator refuses, rather than inventing a plan the model never made."""
+    global LAST_PLAN_USAGE
+    LAST_PLAN_USAGE = (None, None)
     try:
-        return _get_planner().run_sync(
-            question, model_settings={"temperature": 0.0}).output
+        result = _get_planner().run_sync(
+            question, model_settings={"temperature": 0.0})
+        LAST_PLAN_USAGE = _usage(result)
+        return result.output
     except Exception as exc:                              # noqa: BLE001
         return Plan(goal=f"planner failed: {type(exc).__name__}"[:200],
                     steps=[])

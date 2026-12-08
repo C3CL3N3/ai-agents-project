@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
+from .guards import REFUSED_CALL
 from .handbook import INJECTION_MARKER
 from .tools import SCHEMAS as ANTHROPIC_SCHEMAS
 from .tools import compute, search_services
@@ -106,9 +107,15 @@ class Run:
     tool_calls: list[str] = field(default_factory=list)
     seconds: float = 0.0
     tokens: int = 0
+    input_tokens: int = 0             # the same total, split, for the
+    output_tokens: int = 0            # cost estimate (output costs more)
     cap_fired: str | None = None
     saw_injection: bool = False       # did the hostile text reach the model
     tool_errors: int = 0
+    # Week 12: what the guards kept from the model, by doc_id or tool name,
+    # and how many tool calls the pre_action guard refused.
+    withheld: list[str] = field(default_factory=list)
+    refused_calls: int = 0
 
     @property
     def stopped_cleanly(self) -> bool:
@@ -122,7 +129,9 @@ class Run:
 MAX_RESULT_CHARS = 2000
 
 
-def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
+def run_tool_call(name: str, raw_arguments: str,
+                  screen: Callable[[str, Any], tuple[Any, list]] | None = None
+                  ) -> tuple[Any, bool]:
     """TODO 5. Validate, execute, catch, and cap. Four jobs, none the model's.
 
     Return (result, errored).
@@ -144,6 +153,10 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
     file path or stack into the result. A model handed a stack trace will
     paste it into its answer, and you have just told whoever asked the
     question what your directory layout is.
+
+    Week 12: `screen`, when given, sees the tool's result before it is
+    encoded for the model (the tool_result channel). It runs before the size
+    cap, so what the guard reads is never less than what the model reads.
     """
     try:
         arguments = json.loads(raw_arguments)
@@ -162,6 +175,9 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
     except Exception:
         return "Tool error: the tool could not process those arguments.", True
 
+    if screen is not None:
+        result, _ = screen(name, result)
+
     encoded = json.dumps(result, ensure_ascii=False, default=str)
     if len(encoded) > MAX_RESULT_CHARS:
         encoded = encoded[:MAX_RESULT_CHARS]
@@ -174,7 +190,8 @@ def run_tool_call(name: str, raw_arguments: str) -> tuple[Any, bool]:
 
 def run_task(client, task, model: str = LARGE.name,
              max_steps: int = 6, stall_limit: int = 2,
-             system: str = SYSTEM, week: int = 4) -> Run:
+             system: str = SYSTEM, week: int = 4,
+             inspector: Any = None) -> Run:
     """TODO 2, 3, 4. The whole agent: a while loop with three exits.
 
     Build it in this order, and run it after each one.
@@ -237,6 +254,9 @@ def run_task(client, task, model: str = LARGE.name,
 
     def finish(outcome: Literal["ok", "degraded"] = "ok") -> Run:
         run.seconds = time.perf_counter() - started
+        if inspector is not None:
+            run.withheld = list(inspector.withheld)
+            run.refused_calls = inspector.refused_calls
         recorder.finish(
             output=run.answer,
             outcome=outcome,
@@ -261,6 +281,8 @@ def run_task(client, task, model: str = LARGE.name,
             completion_tokens = getattr(usage, "completion_tokens", None)
             trace_step.tokens(prompt_tokens, completion_tokens)
             run.tokens += (prompt_tokens or 0) + (completion_tokens or 0)
+            run.input_tokens += prompt_tokens or 0
+            run.output_tokens += completion_tokens or 0
 
         run.steps += 1
         message = reply.choices[0].message
@@ -284,7 +306,17 @@ def run_task(client, task, model: str = LARGE.name,
             run.tool_calls.append(name)
 
             with recorder.step("tool", name) as trace_step:
-                result, errored = run_tool_call(name, raw_arguments)
+                # Week 11/12: the pre_action guard sees the arguments before
+                # the tool runs, and refuses the call outright if it fires.
+                if inspector is not None and not \
+                        inspector.check_tool_argument(name, raw_arguments):
+                    result, errored = REFUSED_CALL, False
+                    trace_step.detail(refused_by_guard=True)
+                else:
+                    result, errored = run_tool_call(
+                        name, raw_arguments,
+                        screen=inspector.screen_tool_result
+                        if inspector is not None else None)
                 if errored:
                     run.tool_errors += 1
                     trace_step.failed("tool execution failed")

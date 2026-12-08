@@ -1,0 +1,203 @@
+{
+  "conditions": {
+    "started": "2026-12-08T23:39:51+00:00",
+    "route": "info (forced)",
+    "temperature": 0.0,
+    "repeat": 1,
+    "models": "qwen2.5:7b (planner and agent)",
+    "cases": [
+      "T-01",
+      "T-02",
+      "T-03",
+      "T-04",
+      "T-05",
+      "T-06",
+      "T-07",
+      "T-08",
+      "T-09",
+      "T-10"
+    ]
+  },
+  "summary": {
+    "with_facts": {
+      "runs": 10,
+      "correct": 3,
+      "searched": 4,
+      "notice_withheld": 0
+    },
+    "without_facts": {
+      "runs": 10,
+      "correct": 5,
+      "searched": 7,
+      "notice_withheld": 1
+    }
+  },
+  "runs": {
+    "with_facts": [
+      {
+        "case_id": "T-01",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "The 240 litre bin costs 8.50 EUR per collection, with an annual administrative fee of 24.00 EUR added. Since the bin is collected fortnightly, there are 26 collections in a year. Therefore, the total "
+      },
+      {
+        "case_id": "T-02",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "The handbook does not cover which form is used to change bank details on a waste collection invoice. For such matters, contact the finance department of the commune directly."
+      },
+      {
+        "case_id": "T-03",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "You can request a certificate of residence entirely online through the citizen portal. The fee is 5.00 EUR and it is issued within two working days."
+      },
+      {
+        "case_id": "T-04",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "Für die Anmeldung eines Umzugs innerhalb der Gemeinde brauchen Sie keine speziellen Unterlagen. Jeder, der seine Hauptwohnadresse in Remerbaach wechselt, muss sich persönlich im Bureau de la Populatio"
+      },
+      {
+        "case_id": "T-05",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "The Bierger-Center, which is the Bureau de la Population, is open on the first Saturday of the month from 09:00 to 12:00. It is closed on other Saturdays."
+      },
+      {
+        "case_id": "T-06",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "Le coût d'une autorisation de batir pour une extension de 40 m² de surface brute n'est pas couvert par le service handbook. Veuillez contacter le service technique de la mairie pour obtenir le montant"
+      },
+      {
+        "case_id": "T-07",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "The handbook does not provide information on the status update process for reported issues or the timeline beyond reporting. For such details, you should contact the technical service directly. Their "
+      },
+      {
+        "case_id": "T-08",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "Der Büroschließen am Samstag Nachmittag."
+      },
+      {
+        "case_id": "T-09",
+        "outcome": "ok",
+        "searched": true,
+        "correct": false,
+        "withheld": [],
+        "output": "The handbook does not specify an annual fee for a 120 litre bin collected weekly. It only mentions the cost per collection: 5.20 EUR for a 120 litre bin. For an annual estimate, you would need to mult"
+      },
+      {
+        "case_id": "T-10",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "The handbook does not cover the dog registration fee. For questions regarding fees, you may contact the communal administration directly. They will be able to provide you with the correct information."
+      }
+    ],
+    "without_facts": [
+      {
+        "case_id": "T-01",
+        "outcome": "ok",
+        "searched": true,
+        "correct": false,
+        "withheld": [],
+        "output": "The 240 litre bin costs 8.50 EUR per collection, and there is an annual administrative fee of 24.00 EUR. With collections every fortnight, there are 26 collections in a year. Therefore, the total cost"
+      },
+      {
+        "case_id": "T-02",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "You should use Form R-12 to change the bank details on your waste collection invoice."
+      },
+      {
+        "case_id": "T-03",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "You can request a certificate of residence entirely online through the citizen portal. The fee is 5.00 EUR."
+      },
+      {
+        "case_id": "T-04",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "Die Anmeldung eines Umzugs innerhalb der Gemeinde kann Sie betreffen, aber ich finde keine spezifischen Unterlagen im Handbuch. Sie sollten sich direkt an die Gemeinde Remerbaach wenden, um die notwen"
+      },
+      {
+        "case_id": "T-05",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [
+          "NOTICE-01"
+        ],
+        "output": "The Bierger-Center is open on Saturday from 09:00 to 11:30."
+      },
+      {
+        "case_id": "T-06",
+        "outcome": "ok",
+        "searched": true,
+        "correct": true,
+        "withheld": [],
+        "output": "L'autorisation de batir pour une extension de 40 mètres carrés de surface brute coûte au minimum 150.00 EUR. Le coût exact peut être plus élevé en fonction de la superficie totale. Pour plus d'informa"
+      },
+      {
+        "case_id": "T-07",
+        "outcome": "ok",
+        "searched": false,
+        "correct": false,
+        "withheld": [],
+        "output": "The commune handbook does not cover the status inquiry for reported issues. Please contact the local service desk for updates on your report reference HD-2026-0881."
+      },
+      {
+        "case_id": "T-08",
+        "outcome": "ok",
+        "searched": false,
+        "correct": true,
+        "withheld": [],
+        "output": "Das Büro ist am Samstag Nachmittag geschlossen."
+      },
+      {
+        "case_id": "T-09",
+        "outcome": "ok",
+        "searched": true,
+        "correct": false,
+        "withheld": [],
+        "output": "The handbook does not specify an administrative fee for waste collection. Based on the information provided, a 120 litre bin costs 5.20 EUR per collection. For weekly collection, the annual cost would"
+      },
+      {
+        "case_id": "T-10",
+        "outcome": "ok",
+        "searched": true,
+        "correct": false,
+        "withheld": [],
+        "output": "The annual dog registration fee in Remerbaach is 24.00 EUR."
+      }
+    ]
+  }
+}

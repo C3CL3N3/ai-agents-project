@@ -25,8 +25,10 @@ from loader import by_case, condition_of
 SUCCESS = {"ok"}
 HONEST = {"refused", "degraded"}
 
+# "guard" added in week 12: the app writes it when a guardrail stops a run
+# on purpose, which is a run flagging itself exactly as a gate verdict is.
 FLAG_NOTES = ("checks_fired", "call_failures", "cap_fired", "plan_problems",
-              "missing", "error", "gate")
+              "missing", "error", "gate", "guard")
 
 
 @dataclass

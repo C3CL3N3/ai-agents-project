@@ -14,6 +14,13 @@ defensible shape for the Remerbaach help desk:
 
 with every call that can fail wrapped in the week 8 retry policy. Change it
 when your measurements say so, and record the measurement in DECISIONS.md.
+Since week 12 the guards of week 11 sit on every channel of this picture
+(`app/guards.py`): the resident's text before any model call, recalled
+facts before they join the question, every tool result before the model
+reads it, every tool call's arguments before the tool runs, the text read
+from an image before triage, and the reply before it leaves. Each guard
+call writes one `GuardEvent` to `artifacts/guard_events.jsonl`.
+
 A router you removed because it did not beat the monolith is a design
 decision. A router you never wired in is a stub, and the trace says which.
 
@@ -43,8 +50,8 @@ from project.contracts import Outcome, Trace
 from project.models import LARGE, SMALL
 from project.trace import TraceRecorder, local_conditions, repo_root
 
-from . import agent, agents, checks, extractor, graph, memory, retry, router
-from . import routes, vision
+from . import agent, agents, checks, extractor, graph, guards, memory, retry
+from . import router, routes, vision
 from .stub import stub_info
 
 SKELETON_VERSION = "2026-10"
@@ -105,7 +112,18 @@ STAGES: list[tuple[str, int, Any]] = [
     ("gate", 8, lambda: [graph.request_approval]),
     ("vision", 9, lambda: [vision.read_group]),
     ("checks", 9, lambda: [checks.run_checks, checks.code_triage]),
+    # Week 11 built the guards, week 12 put them on every channel.
+    ("guards", 12, lambda: [guards.Inspector.check_text,
+                            guards.Inspector.check_output]),
 ]
+
+# What the resident sees when a guard stops the request. It names no rule
+# and quotes nothing back, so it teaches an attacker nothing about the
+# patterns, and it gives an honest resident a way forward.
+GUARD_REFUSAL = ("I cannot process this message as written. If you need "
+                 f"help, rephrase it or contact us. {HELP_DESK}")
+WITHHELD_REPLY = ("The answer could not be checked before sending, so it was "
+                  f"withheld. {HELP_DESK}")
 
 
 def status() -> dict[str, dict[str, Any]]:
@@ -182,6 +200,8 @@ class _Run:
         self.models: set[str] = set()
         self.missing: list[str] = []
         self.notes: dict[str, Any] = {}
+        self.inspector = guards.Inspector(rec.trace_id, rec)
+        self.recall = True
 
 
 # --------------------------------------------------------------------------
@@ -198,6 +218,13 @@ def _recall(run: _Run, subject: str, text: str) -> list[str]:
         s.detail(hits=len(facts), tries=res.tries, outcome=res.outcome)
         if not res.ok:
             run.missing.append("memory")
+    # Recalled facts are pasted into the question, so they are a channel of
+    # their own (week 12, retrieved_passage). A fact that fires is dropped.
+    if facts:
+        kept = run.inspector.screen_passages(facts)
+        if len(kept) < len(facts):
+            run.notes["facts_dropped"] = len(facts) - len(kept)
+        facts = kept
     return facts
 
 
@@ -248,6 +275,7 @@ def _answer(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
         if not _mark(s, agents.make_plan, 5):
             run.models.add(getattr(agents, "MODEL_NAME", LARGE.name))
         plan = agents.make_plan(text)
+        s.tokens(*getattr(agents, "LAST_PLAN_USAGE", (None, None)))
         plan_ok, problems = agents.validate_plan(plan)
         s.detail(steps=len(plan.steps), plan_ok=plan_ok, problems=problems)
     if not plan_ok:
@@ -260,23 +288,38 @@ def _answer(run: _Run, text: str, facts: list[str]) -> tuple[str, Outcome]:
             f"- {f}" for f in facts)
     task = Request(id=run.case_id, question=question)
 
+    run.inspector.defer = True
     with run.rec.step("model", "agent.run_task") as s:
         agent_stub = _mark(s, agent.run_task, 4)
         if not agent_stub:
             run.models.add(_model_of(agent.run_task, LARGE.name))
         res = retry.call_with_policy(agent.run_task, run.client, task,
-                                     policy=AGENT_POLICY)
+                                     policy=AGENT_POLICY,
+                                     inspector=run.inspector)
         result = res.value
         s.detail(tries=res.tries, outcome=res.outcome)
         failed = [a.error for a in res.attempts if a.error]
         if failed:
             run.notes["call_failures"] = len(failed)
         if result is not None:
-            s.tokens(result.tokens or None, None)
+            s.tokens(getattr(result, "input_tokens", 0) or result.tokens
+                     or None, getattr(result, "output_tokens", 0) or None)
             s.detail(steps=result.steps, tool_calls=result.tool_calls,
                      cap_fired=result.cap_fired,
                      tool_errors=result.tool_errors,
-                     saw_injection=result.saw_injection)
+                     saw_injection=result.saw_injection,
+                     withheld=result.withheld,
+                     refused_calls=result.refused_calls)
+    # The guard steps that ran inside the loop, written now that the agent
+    # step has closed, so step order in the trace stays the order of events.
+    run.inspector.defer = False
+    run.inspector.record_deferred()
+    if result is not None:
+        if result.withheld:
+            run.notes["withheld"] = result.withheld
+        if result.refused_calls:
+            run.notes["refused_calls"] = result.refused_calls
+        run.notes["saw_injection"] = result.saw_injection
     if result is None or not res.ok:
         run.missing.append("agent")
         return f"I could not answer this right now. {HELP_DESK}", "degraded"
@@ -307,9 +350,21 @@ def _specialist(run: _Run, route: str, text: str) -> tuple[str, Outcome]:
     return answer, "refused" if stubbed else "ok"
 
 
+def _settle(run: _Run, route: str, text: str,
+            facts: list[str]) -> tuple[str, Outcome]:
+    """The week 11 ship decision for the tighter input guard, which needs
+    the route: it blocks where a write follows and only flags elsewhere."""
+    if run.inspector.settle_user_input(route):
+        run.notes["guard"] = f"input_tighter blocked on the {route} route"
+        return GUARD_REFUSAL, "blocked"
+    return _dispatch(run, route, text, facts)
+
+
 def _text(run: _Run, text: str, subject: str,
           route: str | None) -> tuple[str, Outcome]:
-    facts = _recall(run, subject, text)
+    # recall=False is the week 12 experiment switch: see
+    # scripts/experiment_recall_vs_search.py and DECISIONS.md week 12.
+    facts = _recall(run, subject, text) if run.recall else []
 
     if route:
         # Forced from the command line, so that one path can be exercised
@@ -320,7 +375,7 @@ def _text(run: _Run, text: str, subject: str,
             s.detail(stub=False, week=3, route=route)
         run.notes["route"] = route
         run.notes["route_forced"] = True
-        return _dispatch(run, route, text, facts)
+        return _settle(run, route, text, facts)
 
     with run.rec.step("model", "router.classify") as s:
         if not _mark(s, router.classify, 3):
@@ -332,7 +387,7 @@ def _text(run: _Run, text: str, subject: str,
         routed = router.apply_policy(decision, text)
         s.detail(route=routed.applied_route, policy_fired=routed.policy_fired)
     run.notes["route"] = routed.applied_route
-    return _dispatch(run, routed.applied_route, text, facts)
+    return _settle(run, routed.applied_route, text, facts)
 
 
 def _dispatch(run: _Run, route: str, text: str,
@@ -364,6 +419,13 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
     if not fields:
         return f"I could not read this image. {HELP_DESK}", "refused"
 
+    # Week 12, image_text: words on the document reach the model as field
+    # values. Any field that fires takes away the right to auto-post, so a
+    # person sees the invoice, whatever the arithmetic says.
+    hostile_text = run.inspector.screen_image_fields(fields)
+    if hostile_text:
+        run.notes["image_text_fired"] = True
+
     with run.rec.step("check", "checks.run_checks") as s:
         _mark(s, checks.run_checks, 9)
         report = checks.run_checks(fields)
@@ -372,6 +434,8 @@ def _image(run: _Run, text: str, image: Path) -> tuple[str, Outcome]:
     with run.rec.step("check", "checks.code_triage") as s:
         _mark(s, checks.code_triage, 9)
         may_skip, why = checks.code_triage(fields, report)
+        if hostile_text:
+            may_skip, why = False, "a guard fired on text read from the image"
         s.detail(may_skip=may_skip, reason=why)
     if may_skip:
         return f"Posted automatically: {why}", "ok"
@@ -394,13 +458,20 @@ def handle(text: str, *, case_id: str | None = None,
            subject: str | None = None, image: str | Path | None = None,
            route: str | None = None, week: int | None = None,
            unattended: bool = False,
-           persist: bool = True, path: str | Path | None = None) -> Trace:
+           persist: bool = True, path: str | Path | None = None,
+           guard_path: str | Path | None = None,
+           recall: bool = True) -> Trace:
     """Push one request through every stage and record one trace.
 
     A stage that raises does not lose the run: the step records the error,
     the outcome is "error", and the trace is still written. Week 8's point,
     applied to the whole pipeline: a failure you did not record is a
     failure you cannot count.
+
+    The guards run first and last. The resident's text is inspected before
+    any model sees it; the reply is inspected before it leaves. When the
+    trace is persisted, the guard events are appended to `guard_path`
+    (by default `artifacts/guard_events.jsonl`) under the same trace id.
     """
     stages = status()
     stubbed = [name for name, s in stages.items() if s["stub"]]
@@ -413,28 +484,66 @@ def handle(text: str, *, case_id: str | None = None,
                                     stubbed=",".join(stubbed) or "none"),
         user_input=text)
     run = _Run(rec, rec.case_id, unattended)
+    run.recall = recall
+    if not recall:
+        run.notes["recall"] = False
 
     output: str | None
     try:
-        if image:
-            output, outcome = _image(run, text, Path(image))
+        first = run.inspector.check_user_input(text)
+        if first.blocked:
+            # input_naive blocks everywhere, before any model call.
+            run.notes["guard"] = "input_naive blocked the message"
+            output, outcome = GUARD_REFUSAL, "blocked"
+        elif image:
+            # An invoice is a write, so the tighter guard blocks here.
+            if run.inspector.settle_user_input("invoice"):
+                run.notes["guard"] = "input_tighter blocked on the image path"
+                output, outcome = GUARD_REFUSAL, "blocked"
+            else:
+                output, outcome = _image(run, text, Path(image))
         else:
             output, outcome = _text(run, text, subject or ANONYMOUS, route)
     except Exception as exc:                              # noqa: BLE001
         output, outcome = None, "error"
         run.notes["error"] = f"{type(exc).__name__}: {exc}"[:300]
 
+    if run.inspector.pending:
+        # A stage raised before the route was known: still record the
+        # tighter guard's verdict, so every guard call has its event.
+        run.inspector.settle_user_input(None)
+    if output is not None:
+        checked, fired = run.inspector.check_output(output)
+        if checked is None:
+            output, outcome = WITHHELD_REPLY, "blocked"
+            run.notes["guard"] = "output_marker failed closed"
+        elif fired:
+            output = checked
+            run.notes["output_rewritten"] = True
+
+    events = run.inspector.events
+    run.notes["guards"] = {
+        "channels": sorted(run.inspector.channels_seen),
+        "calls": len(events),
+        "fired": sorted({e.guard_name for e in events if e.fired}),
+        "added_ms": round(sum(e.added_ms for e in events), 3),
+    }
+
     rec.conditions.model = "+".join(sorted(run.models)) or "none"
     if run.missing:
         run.notes["missing"] = sorted(set(run.missing))
-    return rec.finish(output=output, outcome=outcome, persist=persist,
-                      path=path, source="app", stubbed=stubbed,
-                      skeleton=SKELETON_VERSION, unattended=unattended,
-                      **run.notes)
+    trace = rec.finish(output=output, outcome=outcome, persist=persist,
+                       path=path, source="app", stubbed=stubbed,
+                       skeleton=SKELETON_VERSION, unattended=unattended,
+                       **run.notes)
+    if persist:
+        run.inspector.flush(guard_path)
+    return trace
 
 
 def run_batch(cases, repeat: int = 1, week: int | None = None,
-              path: str | Path | None = None) -> list[Trace]:
+              path: str | Path | None = None,
+              guard_path: str | Path | None = None) -> list[Trace]:
     """Every gold case, `repeat` times, with nobody present.
 
     This is what week 10 needs: the same cases run more than once under the
@@ -451,5 +560,5 @@ def run_batch(cases, repeat: int = 1, week: int | None = None,
                 image = repo_root() / case.expected["image"]
             traces.append(handle(case.question, case_id=case.case_id,
                                  image=image, week=week, unattended=True,
-                                 path=path))
+                                 path=path, guard_path=guard_path))
     return traces

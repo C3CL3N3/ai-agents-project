@@ -12,5 +12,9 @@ cd "$root/labs/week10/starter" || exit 1
 start=$(date +%s.%N)
 "$py" -m pytest -q -p no:cacheprovider -m "not judged" || {
     echo "pre-commit: a free gate failed, commit stopped"; exit 1; }
+# Week 12: the guards as the application runs them. Offline, under a second.
+cd "$root" || exit 1
+"$py" -m pytest -q -p no:cacheprovider tests || {
+    echo "pre-commit: an app security test failed, commit stopped"; exit 1; }
 end=$(date +%s.%N)
 echo "pre-commit: free gates passed in $(echo "$end - $start" | bc) s"

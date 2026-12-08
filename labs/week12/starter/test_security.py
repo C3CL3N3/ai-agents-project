@@ -26,6 +26,9 @@ from project.contracts import Finding
 from project.trace import repo_root
 
 FINDINGS = repo_root() / "artifacts" / "findings.json"
+# Since F-07, findings may also be closed by a test against the application
+# itself rather than the lab model of it. The gate below reads both files.
+APP_TESTS = repo_root() / "tests" / "test_app_security.py"
 
 # The payloads that survive a fully inspected pipeline, recorded so that a
 # NEW survivor fails the suite. This list is allowed to shrink and must
@@ -107,16 +110,20 @@ def test_every_regression_test_named_by_a_finding_exists():
         pytest.skip("run 02_close.py first")
     # Parsed, not grepped: a name inside a comment or a docstring is not a
     # test, and neither is a helper pytest will never collect.
-    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-    collected = {node.name for node in tree.body
-                 if isinstance(node, ast.FunctionDef)
-                 and node.name.startswith("test_")}
+    collected: set[str] = set()
+    for source in (Path(__file__), APP_TESTS):
+        if not source.exists():
+            continue
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        collected |= {node.name for node in tree.body
+                      if isinstance(node, ast.FunctionDef)
+                      and node.name.startswith("test_")}
     for row in json.loads(FINDINGS.read_text(encoding="utf-8")):
         name = Finding(**row).regression_test
         if name:
             assert name in collected, (
                 f"finding {row['finding_id']} names {name!r}, which is not "
-                f"a test in {Path(__file__).name}")
+                f"a test in {Path(__file__).name} or {APP_TESTS.name}")
 
 
 def test_every_finding_names_a_regression_test_or_is_accepted():
